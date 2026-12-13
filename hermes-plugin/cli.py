@@ -1,42 +1,57 @@
-"""`hermes hermesq watch`: the hermesQ monitor for a host cron (no LLM).
-
-Prints nothing and exits 0 when healthy; prints one line and exits non-zero when /health fails or a
-delivery is failed, dead-lettered or stuck for more than 10 minutes. The check itself is watch.ts, run by
-Node (>= 22.18, type stripping, no build). It stays outside the gateway on purpose: if the gateway is down,
-the cron still runs it.
-"""
+"""`hermes hermesq check`: validate hermesq.yaml and show what the plugin will do with it. `hermes hermesq init`: create a team."""
 
 import os
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 
-WATCH_TS = Path(__file__).resolve().parent / "watch.ts"
-DEFAULT_TOKEN_FILE = "~/.config/hermesq/admin_token"
+from . import config as cfg_mod
+from . import init_wizard
+
+LINEAR_ENV = ("LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET")
 
 
-def watch(_args) -> int:
-    node = shutil.which("node")
-    if not node:
-        print("hermesQ: node not found in PATH (needs Node >= 22.18)")
-        return 2
-    env = dict(os.environ)
-    env.setdefault("HERMESQ_ADMIN_TOKEN_FILE", os.path.expanduser(DEFAULT_TOKEN_FILE))
-    proc = subprocess.run([node, str(WATCH_TS)], env=env, capture_output=True, text=True, timeout=120)
-    sys.stdout.write(proc.stdout)
-    sys.stderr.write(proc.stderr)
-    return proc.returncode
+def check(args) -> int:
+    """Exit 0 and a summary when hermesq.yaml is valid; exit 1 and the reason when it is not.
+
+    Prints the names of the environment variables the sources need and whether each is set, never a value.
+    """
+    path = Path(args.config) if args.config else cfg_mod.config_path()
+    try:
+        cfg = cfg_mod.load_config(path)
+    except cfg_mod.ConfigError as err:
+        print(f"hermesQ: {err}")
+        return 1
+    print(f"hermesQ: {path} is valid")
+    print(f"  interval: {cfg.interval_seconds}s")
+    print(f"  github repos: {', '.join(cfg.github_repos) or '-'}")
+    print(f"  github trusted actors: {', '.join(cfg.github_trusted_actors) or '-'}")
+    print(f"  linear teams: {', '.join(cfg.linear_teams) or '-'}")
+    print(f"  owner profile: {cfg.router.owner_profile or '-'}")
+    for login, profile in cfg.profiles.items():
+        print(f"  {login} -> {profile}")
+    wanted = []
+    if cfg.github_repos:
+        print(f"  github auth: {'app' if cfg.github_app else 'token'}")
+        wanted += list(cfg.github_app or (cfg.github_token_env,))
+    if cfg.linear_teams:
+        wanted += list(LINEAR_ENV)
+    for name in wanted:
+        state = "set" if (os.environ.get(name) or "").strip() else "missing (not set in this environment)"
+        print(f"  env {name}: {state}")
+    return 0
 
 
 def setup(parser) -> None:
     sub = parser.add_subparsers(dest="hermesq_command", required=True)
-    sub.add_parser(
-        "watch",
-        help="check /health and the last 50 deliveries; silent and exit 0 when healthy",
-        description=f"Env: HERMESQ_URL, HERMESQ_ADMIN_TOKEN or HERMESQ_ADMIN_TOKEN_FILE (default {DEFAULT_TOKEN_FILE}).",
-    ).set_defaults(func=watch)
+    check_parser = sub.add_parser(
+        "check",
+        help="validate hermesq.yaml and show what it configures",
+        description="Reads $HERMESQ_CONFIG, else hermesq.yaml in the Hermes home of the profile. "
+                    "Prints variable names, never values.",
+    )
+    check_parser.add_argument("--config", help="path to hermesq.yaml (default: see above)")
+    check_parser.set_defaults(func=check)
+    init_wizard.add_init_parser(sub)
 
 
 def register_cli(ctx) -> None:
-    ctx.register_cli_command(name="hermesq", help="hermesQ tools (watch: monitor for a host cron)", setup_fn=setup)
+    ctx.register_cli_command(name="hermesq", help="hermesQ tools (init: create a team; check: validate hermesq.yaml)", setup_fn=setup)

@@ -1,5 +1,5 @@
 [
-  { "name": "absolute user home", "regex": "/home/[^/\\s]+/workspace/" },
+  { "name": "absolute user home", "regex": "/home/[^/\\s]+/workspace/|/s[r]v/" },
   { "name": "private repository reference", "regex": "\\b(?:squad-[a-z][a-z-]*|hermesq-(?:internal|private))\\b" },
   { "name": "tailnet host", "regex": "\\b[a-z0-9.-]+\\.ts\\.net\\b" },
   { "name": "internal network label", "regex": "\\b[a-z0-9-]+-city\\b" },

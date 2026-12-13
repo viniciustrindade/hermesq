@@ -1,28 +1,58 @@
 name: hermesq
 label: hermesQ
+# `kind: platform` on purpose, although the plugin registers no platform: Hermes keeps the variables a manifest
+# declares `password: true` out of the environment of the agents' tools only for platform manifests. With
+# `kind: standalone` every secret below would reach every tool the agents run.
 kind: platform
 version: 0.1.0
 description: >
-  Receives GitHub, Linear, Stripe and Slack webhooks through a Cloudflare Worker
-  (hermesQ). The Worker verifies signatures, deduplicates and queues
-  the events; this plugin long-polls it over outbound HTTPS from inside the gateway, runs
-  each delivery as an agent turn and acks it. No port is opened on the Hermes host.
+  Lets Hermes agents work like a team on GitHub and Linear. The plugin polls both APIs with a read-only
+  token, turns each pull request, review, comment or issue event into one native Kanban card per thread
+  (or a comment on the existing card), hands it to the right agent profile by role and ignores the agents' own
+  events. Slack stays with the Hermes gateway. No server, no webhook, no open port: one file,
+  hermesq.yaml in the Hermes home, tells it which repositories, Linear teams and agent logins to use.
 license: MIT
-requires_env:
-  - name: HERMESQ_URL
-    description: "Base URL of your Worker (e.g. https://hermesq.<you>.workers.dev)"
-    prompt: "Worker URL"
-    password: false
-  - name: HERMESQ_SECRET
-    description: "HERMES_WEBHOOK_SECRET shown once by the Worker's /setup page"
-    prompt: "Shared secret"
-    password: true
+# No requires_env: installing the plugin asks for nothing and copies nothing that is active.
 optional_env:
-  - name: HERMESQ_CONSUMER
-    description: "Stable id of this host (deliveries are leased per consumer); default hermes-<hostname>"
-    prompt: "Consumer id (or empty)"
+  - name: HERMESQ_CONFIG
+    description: "Path to hermesq.yaml (default: hermesq.yaml in the Hermes home of the profile)"
+    prompt: "Config path (or empty)"
     password: false
-  - name: HERMESQ_POLL_LIMIT
-    description: "Deliveries per poll (1-50, default 10)"
-    prompt: "Poll limit (or empty)"
+  - name: HERMESQ_GITHUB_TOKEN
+    description: "Dedicated READ-ONLY GitHub token for hermesQ (pull requests, issues, checks). Never a personal token or an agent's write token. Declared secret so Hermes keeps it out of the agents' tools"
+    prompt: "Read-only GitHub token (or empty)"
+    password: true
+  - name: HERMESQ_GITHUB_APP_ID
+    description: "Id of the GitHub App hermesQ mints its read-only tokens from (github.app in hermesq.yaml). Declared secret so Hermes keeps it, with the key below, out of the agents' tools"
+    prompt: "GitHub App id (or empty)"
+    password: true
+  - name: HERMESQ_GITHUB_APP_PEM_B64
+    description: "Private key of that GitHub App, base64 on one line. hermesQ signs with it and asks GitHub for a read-only token narrowed to github.repos; the key never reaches an agent's tools"
+    prompt: "GitHub App private key, base64 (or empty)"
+    password: true
+  - name: GITHUB_TOKEN
+    description: "GitHub token read by hermesQ when github.token_env is not set (Hermes already keeps it out of the agents' tools). Read-only, dedicated to hermesQ"
+    prompt: "Read-only GitHub token (or empty)"
+    password: true
+  - name: LINEAR_CLIENT_ID
+    description: "Client id of the dedicated Linear OAuth app (client_credentials, scope read)"
+    prompt: "Linear client id (or empty to leave the Linear source off)"
     password: false
+  - name: LINEAR_CLIENT_SECRET
+    description: "Client secret of the dedicated Linear OAuth app. Declared secret so Hermes keeps it out of the agents' tools"
+    prompt: "Linear client secret (or empty to leave the Linear source off)"
+    password: true
+  - name: LINEAR_TEAM_KEYS
+    description: "Comma-separated Linear team keys to watch (e.g. ABC,XYZ), when linear.teams is not in hermesq.yaml. Turns on the Linear source together with LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET; no webhook is needed. See docs/linear-source.md"
+    prompt: "Linear team keys (or empty to leave the Linear source off)"
+    password: false
+  # Written by `hermes hermesq init` into the gateway profile's .env (with LINEAR_CLIENT_SECRET, declared above). Declared as
+  # secrets so that Hermes keeps them out of the environment its tools (and so the agents) get: whoever holds both app keys can write code and approve it.
+  - name: HERMESQ_GITHUB_AUTHOR_APP_PEM_B64
+    description: "Private key of the author GitHub App (base64); never reaches an agent's tools"
+    prompt: "Author app key (set by `hermes hermesq init`)"
+    password: true
+  - name: HERMESQ_GITHUB_REVIEWER_APP_PEM_B64
+    description: "Private key of the reviewer GitHub App (base64); never reaches an agent's tools"
+    prompt: "Reviewer app key (set by `hermes hermesq init`)"
+    password: true

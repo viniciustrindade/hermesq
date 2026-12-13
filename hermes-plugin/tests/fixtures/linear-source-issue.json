@@ -1,0 +1,18 @@
+{
+  "identifier": "AAA-1",
+  "url": "https://linear.example.com/team/issue/AAA-1",
+  "updatedAt": "2026-01-10T12:05:00.000Z",
+  "team": { "key": "AAA" },
+  "history": {
+    "nodes": [
+      {
+        "id": "00000000-0000-4000-8000-0000000000e1",
+        "createdAt": "2026-01-10T12:05:00.000Z",
+        "actor": { "id": "00000000-0000-4000-8000-0000000000a1", "displayName": "alice" },
+        "toAssignee": { "id": "00000000-0000-4000-8000-0000000000a2", "displayName": "agent-a" },
+        "toDelegate": null,
+        "toState": null
+      }
+    ]
+  }
+}

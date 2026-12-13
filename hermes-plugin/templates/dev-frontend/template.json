@@ -1,0 +1,16 @@
+{
+  "role": "dev",
+  "stem": "dev-frontend",
+  "label": "Developer (frontend)",
+  "description": "Builds user interfaces and client logic with accessibility in mind; writes tests first and opens small pull requests.",
+  "skills": [
+    "test-driven-development",
+    "systematic-debugging",
+    "simplify-code"
+  ],
+  "reports_to": [
+    "tech-lead",
+    "manager"
+  ],
+  "areas": []
+}

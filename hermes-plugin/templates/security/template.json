@@ -1,0 +1,37 @@
+{
+  "role": "security",
+  "stem": "security",
+  "label": "Security engineer",
+  "description": "Reviews changes that touch authentication, secrets and dependencies; triages vulnerability alerts and prompt-injection risks.",
+  "skills": [
+    "requesting-code-review",
+    "systematic-debugging"
+  ],
+  "reports_to": [
+    "tech-lead",
+    "manager"
+  ],
+  "areas": [
+    {
+      "labels": [
+        "security"
+      ],
+      "keywords": [
+        "CVE",
+        "vulnerability"
+      ]
+    }
+  ],
+  "sensitive": {
+    "paths": [
+      "auth/",
+      "secrets/",
+      ".github/workflows/"
+    ],
+    "keywords": [
+      "password",
+      "token",
+      "credential"
+    ]
+  }
+}

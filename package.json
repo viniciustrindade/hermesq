@@ -2,59 +2,29 @@
   "name": "hermesq",
   "version": "0.1.0",
   "private": true,
-  "description": "Webhook relay on Cloudflare Workers: providers POST to the Worker, your agent host only polls outbound. No open ports.",
+  "description": "A Hermes plugin that turns GitHub and Linear activity into Kanban cards for a team of agents. Polls with read-only credentials: no server, no webhook, no open port.",
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "build": "wrangler deploy --dry-run --outdir dist --env=''",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
-    "test": "vitest run --project unit --project scripts",
-    "test:integration": "vitest run --project integration",
-    "test:poller": "python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_transfer_client.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_ws_client.py' && node --test hermes-plugin/tests/sync-repo.test.mjs && npm run -s test:watch",
-    "test:watch": "python3 -I -m unittest discover -s hermes-plugin/tests -p test_watch.py",
-    "test:mutation": "node scripts/mutation-check.mjs",
-    "test:plugin": "sh -c '\"${HERMES_PYTHON:-python3}\" -I -m unittest discover -s hermes-plugin/tests -p test_adapter.py'",
-    "seed": "tsx scripts/seed_subscriptions.ts",
-    "cf-typegen": "wrangler types --env-interface CloudflareBindings"
-  },
-  "dependencies": {
-    "hono": "^4.13.17"
+    "typecheck": "tsc --noEmit -p tsconfig.node.json",
+    "test:linear": "python3 -I -m unittest discover -s hermes-plugin/tests -p test_linear_source.py",
+    "test:github-source": "python3 -I -m unittest discover -s hermes-plugin/tests -p test_app_token.py && python3 -I -m unittest discover -s hermes-plugin/tests -p test_github_source.py",
+    "test:config": "python3 -I -m unittest discover -s hermes-plugin/tests -p test_config.py",
+    "test:package": "python3 -I -m unittest discover -s hermes-plugin/tests -p test_package.py && npm run -s test:workspace",
+    "test:workspace": "python3 -I -m unittest discover -s hermes-workspace-plugin/tests && node --experimental-strip-types --test test/node/install-workspace-plugin.test.ts",
+    "test:router": "python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_events.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_state.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_config.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_router.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_router_e2e.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_areas.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_distribution.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_team.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_credentials.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_apps.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_init_wizard.py' && python3 -I -m unittest discover -s hermes-plugin/tests -p 'test_cli_init.py'",
+    "test:plugin": "sh -c '\"${HERMES_PYTHON:-python3}\" -I -m unittest discover -s hermes-plugin/tests -p test_kanban_bridge.py && \"${HERMES_PYTHON:-python3}\" -I -m unittest discover -s hermes-plugin/tests -p test_plugin_hermes.py && \"${HERMES_PYTHON:-python3}\" -I -m unittest discover -s hermes-plugin/tests -p test_init_hermes.py && \"${HERMES_PYTHON:-python3}\" -I -m unittest discover -s hermes-plugin/tests -p test_apps.py'",
+    "test:public-content": "node --test test/public-content.test.mjs test/no-worker.test.mjs && node scripts/check-public-content.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.6.1",
-    "@cloudflare/workers-types": "^5.20261110.1",
     "@eslint/js": "^9.39.0",
     "@types/node": "^24.0.0",
     "eslint": "^9.39.0",
-    "tsx": "^4.19.2",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.72.2",
-    "vitest": "^5.1.0",
-    "wait-on": "^9.5.1",
-    "wrangler": "^4.159.0"
+    "typescript-eslint": "^8.72.2"
   },
   "engines": {
     "node": ">=22.12.0"
-  },
-  "cloudflare": {
-    "bindings": {
-      "ADMIN_TOKEN": {
-        "description": "Password for the /setup wizard and the admin endpoints. Use a long random string (for example `openssl rand -hex 32`)."
-      },
-      "EVENT_STORE": {
-        "description": "Event records, delivery records and the subscription list."
-      },
-      "DB": {
-        "description": "Ordered delivery log for the poller, deduplication index and audit trail."
-      }
-    }
-  },
-  "allowScripts": {
-    "esbuild@0.28.2": true,
-    "esbuild@0.28.1": true,
-    "workerd@1.20261109.1": true
   }
 }

@@ -1,0 +1,16 @@
+{
+  "role": "dev",
+  "stem": "dev",
+  "label": "Developer (fullstack)",
+  "description": "Builds features end to end across frontend, backend and data; writes tests first and opens small pull requests.",
+  "skills": [
+    "test-driven-development",
+    "systematic-debugging",
+    "simplify-code"
+  ],
+  "reports_to": [
+    "tech-lead",
+    "manager"
+  ],
+  "areas": []
+}

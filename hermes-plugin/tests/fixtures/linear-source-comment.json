@@ -1,0 +1,10 @@
+{
+  "id": "00000000-0000-4000-8000-0000000000c1",
+  "body": "plain remark",
+  "url": "https://linear.example.com/team/issue/AAA-1#comment-c1",
+  "createdAt": "2026-01-10T12:05:00.000Z",
+  "updatedAt": "2026-01-10T12:05:00.000Z",
+  "issue": { "identifier": "AAA-1", "team": { "key": "AAA" } },
+  "user": { "id": "00000000-0000-4000-8000-0000000000a1", "name": "Alice Example", "displayName": "alice" },
+  "parent": null
+}
