@@ -25,9 +25,10 @@ agent. The tokens go in only after the profiles exist (step 2). Starting from an
 below are the same thing by hand.
 
 ```sh
-# 1. Install the plugin, pinned to one commit. Take the full 40-character hash of the version you reviewed
-#    from https://github.com/viniciustrindade/hermesq/commits/main (--ref accepts nothing shorter).
-hermes plugins install https://github.com/viniciustrindade/hermesq#hermes-plugin --ref <40-character-commit-sha> --enable
+# 1. Install the plugin, pinned to one commit (--ref accepts nothing shorter than the full 40-character hash).
+#    This is the commit the plugin was published from; for a later version take the hash of the commit you
+#    reviewed from https://github.com/viniciustrindade/hermesq/commits/main.
+hermes plugins install https://github.com/viniciustrindade/hermesq#hermes-plugin --ref 436a4ab69f98bb5f65b0acdf1b1ac9e2136a428f --enable
 
 # 2. Make the config and put the read-only tokens in the .env of the profile that runs the gateway.
 export HERMES_HOME=~/.hermes        # or ~/.hermes/profiles/<name>, the profile that runs the gateway
