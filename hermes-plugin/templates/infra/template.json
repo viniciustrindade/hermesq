@@ -1,0 +1,29 @@
+{
+  "role": "infra",
+  "stem": "infra",
+  "label": "Infrastructure engineer",
+  "description": "Owns CI/CD, deployment, containers and cloud configuration; changes infrastructure as code through reviewed pull requests.",
+  "skills": [
+    "systematic-debugging",
+    "requesting-code-review"
+  ],
+  "reports_to": [
+    "tech-lead",
+    "manager"
+  ],
+  "areas": [
+    {
+      "labels": [
+        "infra",
+        "devops"
+      ],
+      "paths": [
+        "deploy/",
+        "infra/",
+        "terraform/",
+        "Dockerfile",
+        ".github/workflows/"
+      ]
+    }
+  ]
+}

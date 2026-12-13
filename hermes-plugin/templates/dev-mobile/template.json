@@ -1,0 +1,16 @@
+{
+  "role": "dev",
+  "stem": "dev-mobile",
+  "label": "Developer (mobile)",
+  "description": "Builds mobile apps and their release flow; writes tests first and opens small pull requests.",
+  "skills": [
+    "test-driven-development",
+    "systematic-debugging",
+    "simplify-code"
+  ],
+  "reports_to": [
+    "tech-lead",
+    "manager"
+  ],
+  "areas": []
+}

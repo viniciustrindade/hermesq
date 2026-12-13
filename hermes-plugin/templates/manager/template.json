@@ -1,0 +1,19 @@
+{
+  "role": "manager",
+  "stem": "manager",
+  "label": "Manager",
+  "description": "Owns priorities and scope for the team: turns requests into goals, unblocks people and decides what ships first. Does not write code.",
+  "skills": [
+    "spike"
+  ],
+  "reports_to": [],
+  "areas": [
+    {
+      "labels": [
+        "roadmap",
+        "planning",
+        "priority"
+      ]
+    }
+  ]
+}
