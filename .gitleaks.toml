@@ -2,6 +2,6 @@
 useDefault = true
 
 [allowlist]
-description = "Vetor de teste público da doc do Slack (Verifying requests from Slack), não é segredo"
-regexes = ['''8f742231b10e8888abcd99yyyzzz85a5''']
-paths = ['''test/fixtures/providers\.ts''']
+description = "A fixed sentinel in a test (base64 of a placeholder string), not a credential"
+regexes = ['''QUtFWV9PRl9USEVfQVBQ''']
+paths = ['''hermes-plugin/tests/test_init_hermes\.py''']

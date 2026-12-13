@@ -1,0 +1,14 @@
+name: hermesq-workspace
+label: hermesQ workspace
+# Standalone on purpose: this plugin has no platform, no command and no credential, so there is nothing for Hermes to
+# keep out of the agents' tools. It is the small sibling of the hermesQ plugin, for every profile that runs Kanban
+# workers on the Docker backend.
+kind: standalone
+version: 0.1.0
+description: >
+  Registers a Kanban worker's own card folder as its session workspace, so the Docker backend mounts that folder at
+  /workspace instead of leaving the container with an empty one. Three hooks, no setting, no secret. It does
+  nothing unless the worker's environment names a card (HERMES_KANBAN_TASK) and its folder
+  (HERMES_KANBAN_WORKSPACE), the folder is an absolute path named exactly after the card, and it is a real directory
+  with no symlink on the way.
+license: MIT

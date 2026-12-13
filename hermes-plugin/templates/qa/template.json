@@ -1,0 +1,27 @@
+{
+  "role": "qa",
+  "stem": "qa",
+  "label": "QA engineer",
+  "description": "Verifies work against its acceptance criteria, reviews pull requests for correctness and tests, and reports reproducible defects.",
+  "skills": [
+    "test-driven-development",
+    "systematic-debugging",
+    "requesting-code-review"
+  ],
+  "reports_to": [
+    "tech-lead",
+    "manager"
+  ],
+  "areas": [
+    {
+      "labels": [
+        "qa",
+        "test"
+      ],
+      "keywords": [
+        "regression",
+        "flaky"
+      ]
+    }
+  ]
+}

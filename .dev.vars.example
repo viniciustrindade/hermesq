@@ -1,3 +1,0 @@
-# Read by the Deploy to Cloudflare button (it asks for each name below) and by `wrangler dev`
-# (copy to .dev.vars). Only ADMIN_TOKEN is needed to start: everything else can be typed into /setup.
-ADMIN_TOKEN= # password for /setup and /admin; generate one with: openssl rand -hex 32

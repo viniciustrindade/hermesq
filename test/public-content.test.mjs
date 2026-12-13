@@ -19,6 +19,7 @@ const check = (cwd, env = {}) => spawnSync(process.execPath, [scanner], { cwd, e
 // Samples are concatenated so this file does not match the patterns it tests.
 const rejected = [
   ['absolute user home', '/home' + '/dev/workspace/repo'],
+  ['absolute user home', '/sr' + 'v/work/cards/card-1'],
   ['private repository reference', 'squad' + '-alpha'],
   ['private repository reference', 'hermesq' + '-internal'],
   ['tailnet host', 'host.example.' + 'ts.net'],

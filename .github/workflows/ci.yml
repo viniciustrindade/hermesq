@@ -25,43 +25,15 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
-      - name: Public content gate
-        run: node --test test/public-content.test.mjs && node scripts/check-public-content.mjs
+      - name: Public content gate and no-Worker guard
+        run: npm run -s test:public-content
       - run: npm run lint
       - run: npm run typecheck
-      - name: Unit tests (workerd)
-        run: npm test
-      - name: Poller client tests (Python stdlib)
-        run: npm run test:poller
-      - name: Build (wrangler deploy --dry-run)
-        run: npm run build
-
-  integration-test:
-    runs-on: ubuntu-latest
-    needs: checks
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      # test/integration/global-setup.ts starts `wrangler dev --local` and a scripted OAuth provider,
-      # waits for /health, and stops both at the end.
-      - name: Integration tests (wrangler dev --local)
-        run: npm run test:integration
-
-  mutation:
-    runs-on: ubuntu-latest
-    needs: checks
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - name: Every mechanism has a test that fails when it breaks
-        run: npm run test:mutation
+      - name: Linear source tests (Python stdlib)
+        run: npm run -s test:linear
+      - name: Plugin package tests (install layout, manifest, hermesq.yaml example; Python stdlib + PyYAML)
+        run: npm run -s test:package
+      - name: GitHub source tests (Python stdlib)
+        run: npm run -s test:github-source
+      - name: Router core tests (Python stdlib)
+        run: npm run -s test:router

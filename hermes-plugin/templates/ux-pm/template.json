@@ -1,0 +1,25 @@
+{
+  "role": "ux-pm",
+  "stem": "ux-pm",
+  "label": "UX and product",
+  "description": "Turns needs into user stories and acceptance criteria, designs flows and interfaces with accessibility, and checks that shipped work solves the problem.",
+  "skills": [
+    "spike"
+  ],
+  "reports_to": [
+    "manager",
+    "tech-lead"
+  ],
+  "areas": [
+    {
+      "labels": [
+        "ux",
+        "design",
+        "product"
+      ],
+      "keywords": [
+        "user story"
+      ]
+    }
+  ]
+}

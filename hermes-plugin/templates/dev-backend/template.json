@@ -1,0 +1,16 @@
+{
+  "role": "dev",
+  "stem": "dev-backend",
+  "label": "Developer (backend)",
+  "description": "Builds services, APIs, data models and migrations; writes tests first and opens small pull requests.",
+  "skills": [
+    "test-driven-development",
+    "systematic-debugging",
+    "simplify-code"
+  ],
+  "reports_to": [
+    "tech-lead",
+    "manager"
+  ],
+  "areas": []
+}

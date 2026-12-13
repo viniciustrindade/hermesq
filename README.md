@@ -1,357 +1,221 @@
 # hermesQ
 
-Receive webhooks from **GitHub, Linear, Stripe and Slack** on a Cloudflare Worker and hand them to an
-agent host that **never opens a port**. The Worker verifies each provider's signature, drops replays and
-duplicates, queues the event and turns it into a *delivery*. Your host long-polls the Worker over outbound
-HTTPS, runs the delivery and acks it.
+A [Hermes](https://hermes-agent.nousresearch.com) plugin that lets your agents work on GitHub and Linear
+like a team. It reads pull requests, reviews, line comments, CI results and issues with **read-only
+credentials made for it**, and turns each one into a card on Hermes' own Kanban board: a pull request from a
+`dev` agent is handed to the `qa` role for review, the author is woken when changes are requested, anyone
+who is mentioned is woken when a comment names them.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/viniciustrindade/hermesq)
+No server, no webhook, no app of yours to host, no port to open. Slack is not part of it: the Hermes gateway
+already talks to Slack over Socket Mode.
 
 ```
- GitHub / Linear /      HTTPS POST        ┌───────────────────────────────┐    long-poll (outbound)   ┌────────────┐
- Stripe / Slack   ───────────────────────▶│ Worker                        │◀──────────────────────────│ your host  │
-                    signature checked      │  verify → dedupe → queue      │   GET  /hermes/poll       │ (Hermes    │
-                    at the edge            │  queue → subscriptions →      │   POST /hermes/ack        │  plugin or │
-                                           │  deliveries (retry, DLQ)      │   HMAC-signed both ways   │  any HTTP  │
-                                           │  OAuth tokens (Durable Object)│                           │  client)   │
-                                           └──────────────┬────────────────┘                           └────────────┘
-                                                          │ KV · D1 · Queues · Durable Object
+GitHub ─┐  poll (read-only token)
+        ├─▶ hermesQ plugin ─▶ Kanban card per PR / issue ─▶ agent turn ─▶ acts on GitHub / Linear
+Linear ─┘  ETag / since
 ```
 
-- One Worker, one URL and one certificate for every provider.
-- Signatures and timestamps are checked before anything is stored (`X-Hub-Signature-256`, `Linear-Signature`,
-  `Stripe-Signature`, `X-Slack-Signature`; 5-minute replay window where the provider signs a time).
-- Idempotent: the provider's delivery id (`X-GitHub-Delivery`, `Linear-Delivery`, Stripe event id, Slack
-  `event_id`) is claimed once in D1; a retry answers `{"status":"duplicate"}`.
-- One queue per provider; consumer retries with backoff (1 s, 2 s, 4 s…) and keeps dead letters in KV.
-- Deliveries are leased to one poller at a time, so several hosts can share the work.
-- OAuth for Linear and Slack (connect, refresh at 80% of the token lifetime, rotation, reconnect, revoke),
-  tokens encrypted with AES-GCM in a Durable Object, refreshed by an hourly cron.
-- Nothing to install locally: the Deploy button, the `/setup` page and Worker secrets cover the setup.
+## Install in 3 steps
 
-## Install
-
-1. Click **Deploy to Cloudflare** above. Cloudflare copies this repository to your GitHub account, creates
-   the KV namespace, D1 database, queues and Durable Object, and deploys the Worker. It asks for one secret,
-   `ADMIN_TOKEN` (any long random string, e.g. `openssl rand -hex 32`); it protects `/setup` and `/admin`.
-2. Open `https://<your-worker>.workers.dev/setup` and enter the `ADMIN_TOKEN`.
-3. **Hermes poller**: press *Generate new secret* and copy it (it is shown once).
-4. **Webhooks**: for each provider, paste the URL shown by the page into the provider and save the signing
-   secret the provider gives you (table below).
-5. **OAuth** (optional, for Linear and Slack API access): create an OAuth app at the provider with the
-   redirect URL shown on the page, save its client id and secret, and press *Connect*.
-
-Secrets typed into `/setup` are stored encrypted in the Durable Object. A Worker secret with the same
-name (`wrangler secret put NAME`, or the dashboard) always wins over the stored value. The encryption key
-is generated on first use and kept in the Durable Object; set `OAUTH_ENCRYPTION_KEY` (32 bytes, base64 or
-hex) as a Worker secret if you prefer to hold it yourself.
-
-| Provider | Webhook URL | Secret name | Events the default subscriptions use |
-|---|---|---|---|
-| GitHub (App or repo webhook) | `/github` | `GITHUB_WEBHOOK_SECRET` | `pull_request` (`review_requested`), `check_run` (`created`, `completed`), `issue_comment` (`created`) |
-| Linear | `/linear` | `LINEAR_WEBHOOK_SECRET` | `Issue` created / updated / assigned |
-| Stripe | `/stripe` | `STRIPE_WEBHOOK_SECRET` (`whsec_…`) | `invoice.payment_succeeded` |
-| Slack (Events API Request URL) | `/slack` | `SLACK_SIGNING_SECRET` | `app_mention` |
-
-Slack's URL verification challenge is answered automatically once the signing secret is saved.
-
-### GitHub: reviews by agents, no polling
-
-Agents that are GitHub Apps cannot be picked as pull request reviewers. The defaults support two ways to
-ask them, both event driven:
-
-- **Review check.** A workflow (or anything with the agent's App token) creates a check run named
-  `review/<agent>` in `queued` on the PR head. `check_run.created` reaches `github-check-queued`; when the
-  agent finishes, `check_run.completed` reaches `github-check-completed` (use it to update a merge gate).
-  Every other check (CI, linters) is dropped in the Worker by the subscription's `match`.
-- **Comment command.** `/<agent> review` as the first words of a comment on a pull request reaches
-  `github-review-command`. The comment is untrusted input: check `comment.author_association` in your
-  handler.
-
-### GitHub: red CI, security alerts, PR reviews
-
-- `github-ci-failed`: `workflow_run.completed` with `conclusion=failure`, dropped in the Worker when
-  `workflow_run.head_repository.fork` is true (fork PRs). Needs the `Workflow run` event (Actions: read).
-- `github-dependabot-alert` (`created`, `reopened`), `github-code-scanning-alert` (`created`,
-  `appeared_in_branch`) and `github-secret-scanning-alert` (`created`): one delivery per alert event. The
-  secret scanning prompt carries the type, never the secret; keep it that way in your own subscriptions.
-- `github-pr-review`: `pull_request_review.submitted`/`.dismissed`, without the review body (untrusted text).
-
-An App that has `checks: read` receives `created`/`completed` for every check run in the repositories it is
-installed on. Point each App's webhook at `/github` with the same secret, or give one App the events: the
-Worker deduplicates by `X-GitHub-Delivery`, and two Apps get two deliveries of one event, so handlers must be
-idempotent.
-
-## Connect Hermes
-
-The [Hermes](https://hermes-agent.nousresearch.com) gateway plugin lives in `hermes-plugin/`:
+You need Hermes with the Kanban board, a gateway that runs, and one Hermes profile per agent role. **Create the
+profiles first** (`hermes profile create dev-1`, `hermes profile create qa-1`, `hermes profile create lead-1`):
+`--clone` copies the `.env` of the source profile, so a token placed there before would be copied into every
+agent. The tokens go in only after the profiles exist (step 2). Starting from an empty Hermes?
+[`hermes hermesq init`](docs/init-wizard.md) does the profiles, the apps and `hermesq.yaml` for you; the steps
+below are the same thing by hand.
 
 ```sh
-hermes plugins install https://github.com/viniciustrindade/hermesq#hermes-plugin
-# add both lines to the profile's .env (its path: `hermes config env-path`)
-HERMESQ_URL=https://<your-worker>.workers.dev
-HERMESQ_SECRET=<the secret from /setup>
-# then restart the gateway
+# 1. Install the plugin, pinned to one commit (--ref accepts nothing shorter than the full 40-character hash).
+#    This is the commit the plugin was published from; for a later version take the hash of the commit you
+#    reviewed from https://github.com/viniciustrindade/hermesq/commits/main.
+hermes plugins install https://github.com/viniciustrindade/hermesq#hermes-plugin --ref 436a4ab69f98bb5f65b0acdf1b1ac9e2136a428f --enable
+
+# 2. Make the config and put the read-only tokens in the .env of the profile that runs the gateway.
+export HERMES_HOME=~/.hermes        # or ~/.hermes/profiles/<name>, the profile that runs the gateway
+cp "$HERMES_HOME/plugins/hermesq/hermesq.example.yaml" "$HERMES_HOME/hermesq.yaml"
+$EDITOR "$HERMES_HOME/hermesq.yaml" # uncomment a source, name your repository, map your agents' logins
+$EDITOR "$HERMES_HOME/.env"         # add HERMESQ_GITHUB_TOKEN=... (see "Tokens"), one value per line
+hermes hermesq check                # validates the file, lists what it will do, names the missing variables
+
+# 3. Restart the gateway (the router starts on its Kanban dispatch tick, once hermesq.yaml is valid).
+hermes gateway restart              # a home that never ran a gateway: `hermes gateway run` instead, see below
 ```
 
-With both variables set the plugin enables a `hermesq` gateway platform by itself
-(`platforms.hermesq.extra.url` / `.secret` in `config.yaml` work too). While the gateway runs it long-polls the Worker,
-runs each delivery as an agent turn (the subscription's prompt, wrapped by its first installed skill) and
-sends the answer to the subscription's target: `log`, or another connected platform (`slack`, `telegram`,
-…) using `deliverChatId` or that platform's home channel. Then it acks the delivery. If the target fails,
-it acks `failed` and the Worker retries.
+Run the commands as `hermes -p <profile> ...` when the gateway belongs to a named profile. The install asks
+for nothing and activates nothing: the template stays a template until you copy it, and `hermes hermesq check`
+fails on it until a source is uncommented and the placeholder repository is replaced.
 
-Any other host can use the API directly; `hermes-plugin/transfer_client.py` is a dependency-free client
-and CLI:
+Three things that trip people up:
 
-```sh
-HERMESQ_SECRET=... python3 hermes-plugin/transfer_client.py poll-once --url https://<worker> --ack delivered
-```
+- **Profile wrappers point at the default home.** `hermes profile create <name>` writes a small script
+  `~/.local/bin/<name>` that runs `hermes -p <name>`, and it looks in the default Hermes home. If your gateway
+  runs from another `HERMES_HOME`, do not use the wrapper: export that `HERMES_HOME` and call `hermes` itself.
+- **A new home needs `hermes gateway run`, not `restart`.** `restart` only restarts an installed gateway
+  service; a home that never ran one has nothing to restart. Start it with `hermes gateway run` (in the
+  foreground), or `hermes gateway install` followed by `hermes gateway start` for a service.
+- **`kanban.dispatch_profiles` decides who is woken.** The router only creates and assigns cards. A card wakes
+  an agent when the gateway that dispatches the board may claim that profile: if `kanban.dispatch_profiles` is
+  set in the `config.yaml` of that home, only the profiles it lists are woken (an empty list claims nothing);
+  leave the key out and any existing profile can be. A profile in `hermesq.yaml` but not in that list gets its
+  card and nobody picks it up.
 
-### Poll API
+**See it work.** With the example config, have the GitHub login you mapped to `dev-1` (for example `dev-bot[bot]`)
+open a pull request in a listed repository and request a review. Within one poll interval
+(`interval_seconds`, 60 by default) `hermes kanban list --status review` shows a card titled
+`github:<owner>/<repo>#<number> — review_requested` assigned to `qa-1`: a pull request from a `dev` is always
+reviewed by a different role (`qa` by default).
 
-Every request is signed with the shared secret (`HERMES_WEBHOOK_SECRET`):
+**Is the router running?** It starts on the gateway's first Kanban dispatch tick, so look in the gateway log of
+the home that runs it (`gateway.log` in `$HERMES_HOME/logs/`) for the line
+`[hermesq] Kanban router polling N source(s) every 60s`. No such line: `hermes hermesq check` says what is
+wrong with the file, and a source that is off logs one line saying why (`GitHub source is off: ...`).
 
-```
-X-Hermes-Timestamp: <unix seconds>            (±5 min)
-X-Hermes-Signature: sha256=hex(HMAC_SHA256(secret, "<ts>.<METHOD>.<path?query>.<body>"))
-X-Hermes-Consumer:  <stable id of this host>
-```
+**Who reviews.** A GitHub App cannot be a requested reviewer on GitHub, so a pull request opened by an agent's
+app asks for no app: the `qa` role gets its review card from `distribution` (`review.roles`), whoever the pull
+request asked for, and the author's own roles never review it.
 
-- `GET /hermes/poll?limit=10&wait=5000` holds up to `wait` ms (capped by `HERMES_LONG_POLL_MS`, default
-  5000), claims up to `limit` ready deliveries for this consumer and returns `{ deliveries, cursor }`.
-  A claim is a lease of `HERMES_LEASE_SECONDS` (default 300); without an ack it returns to the queue.
-- `POST /hermes/ack` with `{"deliveryId": "...", "status": "delivered" | "failed", "result": <any>}`.
-  `failed` retries after 1 s, 2 s, 4 s… until `MAX_ATTEMPTS` (default 3), then the delivery becomes a
-  `dead-letter`.
+## Configuration: `hermesq.yaml`
 
-### Push API (WebSocket)
+The file is `hermesq.yaml` in the Hermes home of the profile that runs the gateway (`$HERMESQ_CONFIG` points
+elsewhere), so it survives a plugin update or removal. It holds no secrets, only the *names* of the variables
+that carry them. Unknown keys, a malformed repository, a token pasted where a variable name belongs and a
+login that cannot match are refused, and the message names the key, never the value. The shipped template is
+[`hermes-plugin/hermesq.example.yaml`](hermes-plugin/hermesq.example.yaml); the keys:
 
-Instead of polling, a host can open one outbound WebSocket and receive GitHub and Linear events as they
-arrive, like a durable RabbitMQ queue. The Worker does not know how many machines there are: whoever connects
-and declares what it wants gets it. The poll API above is unchanged.
-
-```
-GET /ws?consumer=<name>&filter=repo:infra,ref:main&filter=linear:abc-123     (Upgrade: websocket)
-```
-
-Signed like every request of the poll API (`X-Hermes-Timestamp` and `X-Hermes-Signature` over `GET /ws?<query>`
-with an empty body, so the consumer and the filters cannot be changed in transit). `consumer` is a lowercase
-name (`[a-z0-9-]`, up to 64) and **routes, it does not authorize**: any host that holds the shared secret can
-use any name. One socket per consumer; a new connection closes the old one with code `4001` (a client that
-gets `4001` must not reconnect on its own, another process took the name).
-
-**Tags.** Every event is stored with tags derived from its payload, lowercase: `source:<github|linear>`,
-`type:<push|pull_request|issue|…>`, `repo:<name>` and `ref:<branch>` when the payload has them, and one
-`linear:abc-<n>` for each `ABC-<n>` found in the branch name, PR title or body, push commit messages, or the
-issue identifier of a Linear event. Only the team keys listed in the Worker secret `LINEAR_TEAM_KEYS`
-(comma separated, each `[a-z][a-z0-9]{0,9}`, case-insensitive; example `abc,xyz`) produce a `linear:` tag; empty or
-unset means no `linear:` tag. The hub accepts events of any branch: publishing never filters.
-
-**Filters.** The subscriber sends a list of filters. A filter is a comma list of tags that must all match (AND);
-the event is delivered when any filter matches (OR). `*` in the value is a glob (`ref:release/*`, `repo:*`).
-At most 20 filters of 8 tags each, and 1800 bytes in all (they live in the socket's 2 KiB attachment, not in
-the Hibernation tags, which are limited to 10).
-
-Messages (JSON text frames):
-
-| direction | message | meaning |
-| --- | --- | --- |
-| client → hub | `{"op":"hello","last_id":N}` | Replay what was missed after `N` (omit `last_id` to continue from the consumer's cursor; a consumer never seen before starts at the head). Live events only start after the hello. |
-| hub → client | `{"op":"event","id":N,"source","eventKey","eventTypes","tags","payload","receivedAt"}` | One event; `id` grows with the log. |
-| hub → client | `{"op":"ready","consumer","filters","last_ack","replayed":N}` | The replay is over; the socket is live. |
-| client → hub | `{"op":"ack","id":N}` | Moves the cursor of this consumer to `N` (only forward). Without an ack nothing is resent until the next hello. |
-| hub → client | `{"op":"error","reason":"unknown_op"\|"invalid_ack"}` | The socket stays open. |
-
-Keepalive: send the text `ping`; the runtime answers `pong` without waking the Durable Object. The log keeps
-7 days of events (a Durable Object alarm drops the older ones); the replay runs only when a client says hello.
-A deploy that changes the code of the Durable Object drops the sockets: clients reconnect and say hello.
-Stripe and Slack events are not published to the hub.
-
-### Repository sync in the Hermes plugin
-
-The plugin keeps the existing `/hermes/poll` path for ordinary subscriptions (`github-events.sh` and
-`hermesq watch` are unchanged). For repo sync, it opens a separate **outbound** `/ws` subscription while
-the gateway runs; it does not start a timer, another process, or an agent turn. Install the plugin and copy
-`hermes-plugin/sync-repo.sh` **and** `hermes-plugin/sync-repo.ts` together into
-`<HERMES_HOME>/scripts/`. The wrapper only calls `node` (>= 22.18); TypeScript runs directly.
-
-```sh
-# Set these in the gateway profile environment, then restart its gateway:
-HERMESQ_WS_FILTERS='source:github,type:push,repo:*;source:github,repo:example,ref:release/*'
-HERMESQ_FILTERS='github-events.sh,sync-repo.sh'
-HERMESQ_CONSUMER='hermes-host-a' # optional; default hermes-<hostname>, lowercase
-HERMESQ_SYNC_ORG='example-org' # required: GitHub org or user whose repos may sync
-HERMESQ_SYNC_ROOT='/path/to/clones' # required: directory containing your clones
-HERMESQ_REPO_OWNERS='example=operator,*=fallback' # assignee per repo; `*` is the default
-HERMESQ_SYNC_CARD_PREFIX='' # optional prefix for failure card titles and bodies
-HERMESQ_SYNC_CREDENTIAL_HELPER='/absolute/path/to/git-credential-helper.ts'
-SYNC_APP_ENV='/path/to/app.env' # helper's secure 0600 file, provisioned on this machine
-```
-
-Each semicolon-separated group in `HERMESQ_WS_FILTERS` is OR; its comma-separated tags are AND; `*`
-is a value glob. Only `source:github` push events with matching `repo:<name>` and `ref:<branch>` and a
-`<HERMESQ_SYNC_ORG>/<name>` payload can sync. Other refs only fetch; `main`/`develop` fast-forward an existing,
-clean local branch after `git fetch --prune origin`. Clones are located by raw `origin` (SSH or HTTPS) under
-`HERMESQ_SYNC_ROOT`. No reset, merge or checkout. A missing `HERMESQ_SYNC_ORG` or `HERMESQ_SYNC_ROOT` exits 1 with
-one line naming the variable, and no card is created. Persistent failures
-create one idempotent Kanban card `sync-<repo>-<branch>` for the mapped owner; success creates none.
-
-The optional credential helper uses a GitHub App configured in `SYNC_APP_ENV`, not a personal token.
-It reads `GH_APP_ID` and `GH_APP_PEM_B64` from this 0600 file, not from the process environment.
-Provision the file securely on each authorized host; sharing a PEM increases the blast radius
-(a compromised host can mint tokens). Request only `contents: read` when minting installation
-tokens, or use a read-only installation until the helper supports permission reduction.
-Without the helper, fetch uses unauthenticated host git: the personal `gh`/keyring helper
-is disabled, and SSH origins are rewritten to HTTPS. A private repo without App access therefore creates
-a failure card rather than using personal credentials. The WebSocket cursor lives at
-`<HERMES_HOME>/hermesq-ws-<consumer>.cursor` with mode 0600; reconnect sends `hello {last_id}` and
-acknowledges events only after the local filter returns `[SILENT]`. Keep the consumer stable for replay.
-
-## Subscriptions
-
-A subscription maps event types to a prompt. They live in KV (`subscriptions:list`), so changing them
-needs no redeploy. Until you save a list, the built-in defaults in `src/subscriptions/defaults.ts` apply.
-
-```json
-[
-  {
-    "name": "slack-mention",
-    "events": ["app_mention"],
-    "prompt": "Slack mention from {event.user} in {event.channel}: {event.text}",
-    "skills": [],
-    "deliver": "slack",
-    "deliverChatId": "<channel-id>",
-    "enabled": true
-  }
-]
-```
-
-- `events`: any of the types the Worker derives, e.g. GitHub `pull_request`, `pull_request.review_requested`
-  and `pull_request_review_requested`; Linear `Issue`, `Issue.create`, `Issue.created`, `Issue.assigned`;
-  Stripe and Slack event types. `*` matches everything.
-- `prompt`: `{path.to.field}` placeholders read the provider payload (`{payload.x}` works too; missing fields
-  render empty, objects as JSON).
-- `match` (optional): `{ "path.in.payload": "glob" | ["glob", ...] }`. Every path must hold a string,
-  number or boolean that matches one of its patterns (`*` = any run of characters, anchored at both ends;
-  everything else is literal; consecutive `*` count as one and a pattern with more than 8 `*` is refused).
-  A missing field never matches, not even `*`. Example:
-  `{ "check_run.name": "review/*", "check_run.status": "queued" }`.
-- `filterScript` (optional): the **name** of a script on the agent host (the Worker never sends code). The
-  Hermes plugin looks it up directly in `HERMESQ_SCRIPTS_DIR` (default `<HERMES_HOME>/scripts`,
-  the cron scripts folder; `.sh`/`.bash` run with bash, `.py` with Hermes' Python) and only runs names listed
-  in `HERMESQ_FILTERS` (comma-separated, default `github-events.sh`), writes the delivery JSON
-  to its stdin and reads stdout: `[SILENT]` = the script handled the event (no agent turn, ack `delivered`);
-  other text = the prompt for the agent turn; empty = keep the subscription's prompt. Non-zero exit or a
-  timeout (`HERMESQ_FILTER_TIMEOUT`, default 120 s) acks `failed` and the Worker retries, so make
-  the script idempotent. Its environment is an allowlist (`PATH`, `HOME`, `USER`, `LANG`, `LC_ALL`, `TZ`,
-  `HERMES_*`); if it cannot be built the script does not run. stdout and stderr are capped at 64 KiB each.
-- `consumer` (optional, `^[a-z0-9][a-z0-9-]{0,63}$`): the deliveries of this subscription go only to the poller
-  whose `X-Hermes-Consumer` is the same value; without it any consumer may claim them (the queue is competing
-  consumers). One subscription per host makes an event reach every host. It routes, it does not authorize: the
-  header is declared by the client and every host shares the same `HERMES_WEBHOOK_SECRET`.
-  Existing D1 databases get the new `deliveries.consumer` column on first use, with no migration step.
-
-```sh
-ADMIN_TOKEN=... npm run seed -- --url https://<worker> --file my-subscriptions.json
-ADMIN_TOKEN=... npm run seed -- --url https://<worker> --defaults
-```
-
-## Operating it
-
-| Endpoint (Bearer `ADMIN_TOKEN`) | |
-|---|---|
-| `GET /admin/deliveries?status=dead-letter` | list deliveries by status |
-| `GET /admin/deliveries/:id` · `POST /admin/deliveries/:id/requeue` | inspect / reprocess (fresh attempt budget) |
-| `GET` · `PUT /admin/subscriptions` | read / replace the subscription list |
-| `GET /oauth/status` · `GET /oauth/health` | connected services; expiry, `needs_refresh`, `needs_reconnect`, last error |
-| `POST /oauth/refresh?service=linear` | refresh now |
-| `POST /oauth/reconnect?service=linear` | drop tokens, start a new authorization |
-| `POST /oauth/disconnect?service=linear` | revoke at the provider and forget the tokens |
-
-Dead letters are also written to KV (`delivery:<id>` and `event:<service>:<id>`) without a TTL. `wrangler
-tail` shows one JSON log line per accepted, rejected, retried or dead-lettered event. The hourly cron
-refreshes due OAuth tokens, returns expired leases to the queue and prunes the 7-day dedupe index.
-
-### Monitor
-
-The plugin ships `hermes hermesq watch`, a cron-friendly check (no LLM) that prints nothing and exits 0 when
-healthy. It calls `/health` and reads the last 50 deliveries; it prints one line and exits 1 on `failed`,
-`dead-letter` or anything `pending`/`processing` for more than 10 minutes. It needs Node >= 22.18 (it runs
-`hermes-plugin/watch.ts` with type stripping, no build), `HERMESQ_URL` and the admin token
-(`HERMESQ_ADMIN_TOKEN`, or `HERMESQ_ADMIN_TOKEN_FILE`, default `~/.config/hermesq/admin_token`).
-
-It runs from a host cron, outside the gateway, so it still alerts when the gateway is down. A Hermes cron
-script must be a regular file inside `~/.hermes/scripts/` (a symlink pointing outside is refused):
-
-```sh
-# install: the plugin + one cron
-hermes plugins install https://github.com/viniciustrindade/hermesq#hermes-plugin
-printf '#!/bin/sh\nexec hermes hermesq watch\n' > ~/.hermes/scripts/hermesq-watch.sh
-chmod +x ~/.hermes/scripts/hermesq-watch.sh
-hermes cron create every 10m --name hermesq-watch --script hermesq-watch.sh --no-agent --deliver origin
-
-# uninstall
-hermes cron remove <id>   # id from `hermes cron list`
-rm ~/.hermes/scripts/hermesq-watch.sh
-hermes plugins remove hermesq
-```
-
-## Deploy
-
-The `staging` GitHub Environment (Settings, Environments) needs exactly this before `cd.yml` can deploy:
-
-| Kind | Name | Notes |
+| Key | Meaning | Default |
 |---|---|---|
-| secret | `CLOUDFLARE_API_TOKEN` | API token with **edit** permission on Workers Scripts, Queues, KV and D1 |
-| secret | `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account that owns the Worker |
-| variable | `WORKER_URL` | public URL of the Worker, used by the health check (`GET /health`) |
+| `interval_seconds` | Seconds between polls, 15 to 3600. | `60` |
+| `owner_profile` | The profile that gets one card per thread when the 3-replies-an-hour limit is hit or a pull request has nobody left to review it. | none (only logged) |
+| `board` | Kanban board slug. | the current board |
+| `github.repos` | Repositories to watch, `owner/name`. | none |
+| `github.token_env` | Name of the variable that holds the GitHub token. One of `HERMESQ_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`: the names Hermes keeps out of the environment of the agents' tools. The template and step 2 set `HERMESQ_GITHUB_TOKEN`; `GITHUB_TOKEN` is only what you get when the key is left out. | `GITHUB_TOKEN` |
+| `github.app` | Instead of `token_env`: mint read-only tokens from a GitHub App (`{}` is enough; the only names allowed are `id_env: HERMESQ_GITHUB_APP_ID` and `key_env: HERMESQ_GITHUB_APP_PEM_B64`). Together with `token_env` the file is refused. See "GitHub App instead of a token". | none |
+| `github.trusted_actors` | Bot logins (lower-case, `[bot]` kept) whose comments may start work although GitHub reports them as `NONE`. See below. | none |
+| `linear.teams` | Linear team keys to watch (the `ENG` in `ENG-123`). `LINEAR_TEAM_KEYS` in the environment does the same. | none |
+| `profiles` | The one map from a login to a Hermes profile. | required |
+| `distribution` | Roles, areas, review roles and swarm, see [docs/distribution.md](docs/distribution.md). | none |
 
-If a secret is missing the deploy job stops in its first step, naming the missing variable (never a value), instead of failing
-queue by queue. A token that can deploy production does not isolate staging: scope the token to what the environment
-needs, or use a separate token per environment (a separate `production` Environment with required reviewers).
+You need at least one source (`github.repos` or `linear.teams`) and a non-empty `profiles`.
 
-## CI/CD (for forks that deploy from GitHub Actions)
+**`profiles` is the only login-to-profile map.** A key is a login as the source reports it: lower-case, no
+leading `@`, an app's login keeps its `[bot]` suffix. `dev-bot[bot]` (the login that acts) and `dev-bot` (the
+name in an `@dev-bot` mention) are two keys; list both for one agent. A value is a profile name, or
+`role:<role>` to hand the work to the least-loaded profile of that role (`role:auto` lets the area rules pick).
+In a one-line (`{...}`) YAML mapping, quote a login that ends in `[bot]`.
 
-- `ci.yml`: job `checks` (the required status check on `main`): lint, typecheck, unit tests (inside `workerd`),
-  poller tests and build; after it, `integration-test` against `wrangler dev --local` and `mutation`, a check
-  that breaks each mechanism and expects a test to fail.
-- `cd.yml`: on push to `main`, CI then deploy to the `staging` environment (`wrangler deploy --env staging`).
-  `workflow_dispatch` with `environment: production` deploys the top-level Worker; protect the `production`
-  GitHub Environment with required reviewers so each run waits for approval. `action: uninstall` deletes the
-  Worker (KV, D1 and queues are kept; delete them in the dashboard).
-- Per Environment: secrets `CLOUDFLARE_API_TOKEN` (Workers Scripts, KV, D1, Queues: edit) and
-  `CLOUDFLARE_ACCOUNT_ID`; variable `WORKER_URL` (used by the health check). Nothing else: the webhook,
-  OAuth and Hermes secrets belong to `/setup` or Worker secrets.
+**`github.trusted_actors` decides who can give orders.** The router ignores text from anyone without write
+access to the repository (`author_association` of `OWNER`, `MEMBER` or `COLLABORATOR`). GitHub Apps report
+`NONE`, so a bot of yours whose comments should wake an agent goes here, spelled exactly as its login, for
+example `my-review-bot[bot]`. Requesting a review and merging need write access and are always trusted. The
+agents run as the same operating-system user as the gateway and can edit `hermesq.yaml`, so treat the list as
+advice to a cooperative team, not as a boundary against a compromised agent: list only bots you would let give
+them orders.
+
+## Tokens
+
+hermesQ polls with credentials of its own, **read-only and dedicated to it**. Never put in them a personal
+token, the write token an agent acts with, or any production credential. They go in the `.env` of the profile
+that runs the gateway, after the agent profiles were created.
+
+| Source | Variable | What to create |
+|---|---|---|
+| GitHub | `HERMESQ_GITHUB_TOKEN` (or `GITHUB_TOKEN` / `GH_TOKEN`) | A GitHub App installed only on the repositories listed in `github.repos`, or a fine-grained token created for hermesQ and limited to those repositories, with Pull requests, Issues, Checks and Metadata at **Read-only** and nothing else. |
+| Linear | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | A Linear OAuth app made for hermesQ (client credentials grant), scope `read` only. |
+
+An installation token of a GitHub App is valid for **1 hour** and **nothing renews a pasted one**: the plugin
+reads the variable at every poll, so the source answers `401` after an hour. For anything that runs unattended
+use a fine-grained token with an expiry you will remember, or let the plugin mint the tokens itself from the
+App (next section).
+
+### GitHub App instead of a token
+
+With `github.app` the plugin holds the App's id and private key and mints, and renews, its own token. Put two
+variables in the `.env` of the profile that runs the gateway:
+
+```sh
+HERMESQ_GITHUB_APP_ID=123456
+HERMESQ_GITHUB_APP_PEM_B64=...      # the private key (.pem) in base64, on ONE line: base64 -w0 key.pem
+```
+
+and in `hermesq.yaml`, in place of `token_env`:
+
+```yaml
+github:
+  repos: [owner/name]
+  app: {}        # = {id_env: HERMESQ_GITHUB_APP_ID, key_env: HERMESQ_GITHUB_APP_PEM_B64}; no other names are accepted
+```
+
+Per owner of `github.repos`, the plugin signs a 10-minute JWT as the App, finds the installation
+(`GET /repos/{owner}/{repo}/installation`) and asks for an installation token narrowed to `metadata`,
+`pull_requests`, `issues`, `checks` and `statuses` at **read** and to the repositories of that owner listed in
+`github.repos`: it never holds more than that, whatever the installation can do. A token with less than 10
+minutes left is replaced before the poll, and a `401` replaces it once more (once per poll). The App must be
+installed on those repositories. It needs PyJWT, which Hermes ships; without it, or with a key that cannot sign,
+the GitHub source is off with one log line. `hermes hermesq check` prints `github auth: app` and whether each
+variable is `set`; no token, JWT or key is ever logged or printed.
+
+Hermes keeps these variables out of the environment of the agents' tools: the plugin manifest declares them
+as secrets and is `kind: platform`, the one kind for which Hermes honours that (tested with Hermes' own
+sanitizer in `hermes-plugin/tests/test_plugin_hermes.py`). `hermes hermesq check` reports which variables are
+set, by name; it never prints a value.
+
+## How events become cards
+
+Every event from either source has the same shape and is filed under a **thread key**:
+`github:<owner>/<repo>#<number>` or `linear:<ISSUE-ID>`.
+
+- **One card per thread.** A new event on a pull request or issue that already has a card becomes a
+  comment on it, or reopens it. A new card is created only when the thread has none.
+- **Who is woken.** A requested review goes to the reviewer (plus one profile of every review role the
+  `distribution` asks for), requested changes to the author, a mention to the mentioned agent, an assignment
+  to the assignee, all resolved through `profiles`.
+- **No echo.** An event created by one of your own agents never wakes that same agent.
+- **No ping-pong.** At most 3 automatic replies between agents per thread per hour; after that, one card
+  goes to `owner_profile`.
+- **Comment text is data.** Text from GitHub and Linear enters the card quoted, marked as untrusted,
+  and cut to 500 characters with a link to the original. Text from an outsider is not acted on at all.
+- **Restarts are safe.** The cursor and ETags are kept in a local SQLite file (`hermesq.sqlite3` in the Hermes
+  home), so nothing is lost or repeated across a restart, and unchanged resources answer `304` and cost no
+  rate limit.
+
+Details: [GitHub source](docs/github-source.md), [Linear source](docs/linear-source.md),
+[distribution by area](docs/distribution.md).
+
+## Updating and removing
+
+An update is a new pinned commit, chosen after reading what changed:
+
+```sh
+git diff <old-sha> <new-sha> -- hermes-plugin      # in a clone of the published repository
+hermes plugins install https://github.com/viniciustrindade/hermesq#hermes-plugin --ref <new-40-character-sha> --force
+hermes plugins remove hermesq                      # remove
+```
+
+Your `hermesq.yaml`, the `.env` and `hermesq.sqlite3` live in the Hermes home, not in the plugin directory:
+an update keeps them and a removal leaves them; delete them by hand if you want them gone.
+
+## The workspace plugin (workers on the Docker backend)
+
+[`hermes-workspace-plugin/`](hermes-workspace-plugin/README.md) is a second, much smaller plugin for the profiles that
+run Kanban workers on Hermes' Docker backend: it mounts each worker's own card folder at `/workspace`. It has no
+settings and no secret, is not the router above, and is installed (and rolled back) per profile with
+`node --experimental-strip-types scripts/install-workspace-plugin.ts`.
 
 ## Development
 
 ```sh
 npm ci
-npm test                  # unit tests in workerd (miniflare): KV, D1, Queues, Durable Object
-npm run test:integration  # starts wrangler dev --local + a scripted OAuth provider
-npm run test:poller       # Python client (stdlib)
-npm run test:mutation     # every mutant must make the suite fail
-HERMES_PYTHON=<hermes venv>/bin/python npm run test:plugin   # gateway adapter, needs a Hermes checkout
-npm run lint && npm run typecheck && npm run build
+npm run test:workspace     # the workspace plugin hooks and its installer (Python stdlib and Node; also part of test:package)
+npm run test:router        # router, state, hermesq.yaml loader, areas, distribution (Python stdlib)
+npm run test:github-source # GitHub source
+npm run test:linear        # Linear source
+npm run test:package       # install layout, template, `hermes hermesq check`, README promises (needs PyYAML)
+HERMES_PYTHON=<hermes venv>/bin/python npm run test:plugin   # the bridge to the real Kanban, register(), secrets
+npm run lint && npm run typecheck
 ```
 
-Signature tests use the providers' published vectors (GitHub, Slack) and output of Stripe's official SDK;
-OAuth tests use responses recorded from the real Linear and Slack endpoints (`test/fixtures/providers.ts`).
-GitHub service tests post payloads GitHub really sent, recorded by octokit/webhooks (`test/fixtures/github/`).
-
-## Security notes
-
-- Unsigned, mis-signed or stale requests get `401` and are never stored. Bodies above 1 MiB get `413`.
-- `/setup` is a static page; every action goes through the admin API with the `ADMIN_TOKEN` you keep in the
-  tab (session storage). The OAuth `state` is random, single use and expires after 10 minutes.
-- Refresh tokens rotate on every refresh; concurrent refreshes share one provider call.
-- The poller authenticates every request with an HMAC over method, path, query and body, so a captured
-  request cannot be replayed after 5 minutes or reused for another path.
-
-## Not included
-
-Discord, a subscription UI, per-client rate limits (use Cloudflare's WAF), custom domains, metrics export.
+To try a build that is not published yet, install it from a local clone:
+`hermes plugins install file:///<clone>#hermes-plugin --ref <sha>`.
 
 ## License
 

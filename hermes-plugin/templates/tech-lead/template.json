@@ -1,0 +1,22 @@
+{
+  "role": "tech-lead",
+  "stem": "tech-lead",
+  "label": "Tech lead",
+  "description": "Decomposes goals into cards, distributes them to the team, reviews architecture and synthesizes the results of swarms.",
+  "skills": [
+    "spike",
+    "requesting-code-review",
+    "simplify-code"
+  ],
+  "reports_to": [
+    "manager"
+  ],
+  "areas": [
+    {
+      "labels": [
+        "architecture",
+        "design-review"
+      ]
+    }
+  ]
+}

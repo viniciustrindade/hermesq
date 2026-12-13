@@ -1,0 +1,51 @@
+# hermesQ configuration: a template, NOT active. Copy it to hermesq.yaml in the Hermes home of the profile
+# that runs the gateway, edit it, then check it with `hermes hermesq check`:
+#
+#   cp "$HERMES_HOME/plugins/hermesq/hermesq.example.yaml" "$HERMES_HOME/hermesq.yaml"
+#
+# This file holds no secrets: only the NAMES of the variables that carry them. Put the tokens in the
+# profile's .env (see the README). As shipped it fails `hermes hermesq check` on purpose, so a template
+# that nobody edited never starts polling anything.
+
+# Seconds between polls (15-3600, default 60).
+interval_seconds: 60
+
+# The profile that gets ONE card per thread when two agents answer each other more than 3 times in an hour,
+# or when a pull request has nobody left to review it. Leave it out to only log the overflow.
+owner_profile: lead-1
+
+# STEP A. Uncomment the source(s) you use and replace the placeholders; until you do, the check fails.
+#
+# github:
+#   repos:                          # owner/name, the repositories to watch
+#     - example-org/example-repo
+#   token_env: HERMESQ_GITHUB_TOKEN # NAME of the variable that holds a dedicated READ-ONLY token. Allowed:
+#                                   # HERMESQ_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN (Hermes keeps them away from the agents' tools)
+#                                   # No token to rotate? Replace this line with `app: {}` and keep a GitHub App's id and key in
+#                                   # HERMESQ_GITHUB_APP_ID / HERMESQ_GITHUB_APP_PEM_B64: see the README, "GitHub App instead of a token"
+#   trusted_actors: []              # bot logins whose comments may start work, lower-case with the [bot]
+#                                   # suffix, e.g. ["my-review-bot[bot]"]. The agents can edit this file:
+#                                   # only list bots you would let give them orders.
+#
+# linear:
+#   teams: [ENG]                    # team keys (the ENG in ENG-123); needs LINEAR_CLIENT_ID/LINEAR_CLIENT_SECRET
+
+# STEP B. login -> Hermes profile. One login belongs to one profile. Logins are lower-case with no leading @,
+# and an app's login keeps its [bot] suffix. List both spellings when an agent can also be mentioned (@dev-bot).
+# A value `role:<role>` hands the work to the least-loaded profile of that role (see `distribution`).
+profiles:
+  "dev-bot[bot]": dev-1
+  dev-bot: dev-1
+  "qa-bot[bot]": qa-1
+  qa-bot: qa-1
+
+# STEP C. Who does what. Every profile named here is a Hermes profile you created. A pull request from a dev is
+# always reviewed by a different role (qa by default); work nobody claims goes to triage; big work (label
+# `swarm`) becomes a native swarm whose verifier is qa and whose synthesizer is tech-lead.
+distribution:
+  max_per_profile: 2      # cards running + ready per profile
+  roles:
+    dev: [dev-1]
+    qa: [qa-1]
+    tech-lead: [lead-1]
+  default_role: dev
